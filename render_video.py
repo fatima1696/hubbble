@@ -81,18 +81,33 @@ def main() -> None:
             for f in range(total_frames):
                 data_url = page.evaluate(js_fn, [f, mime])
                 b64 = data_url.split(",", 1)[1]
-                ffmpeg_proc.stdin.write(base64.b64decode(b64))
+                try:
+                    ffmpeg_proc.stdin.write(base64.b64decode(b64))
+                except BrokenPipeError:
+                    break
                 if (f + 1) % 150 == 0 or f + 1 == total_frames:
                     dt = time.perf_counter() - t0
                     fps_cur = (f + 1) / dt
                     rem = (total_frames - f - 1) / max(0.01, fps_cur)
                     print(f"  Frame {f+1}/{total_frames} ({fps_cur:.2f} fps, ETA {rem:.0f}s)", flush=True)
 
-            ffmpeg_proc.stdin.close()
-            _, stderr_data = ffmpeg_proc.communicate()
+            if ffmpeg_proc.stdin and not ffmpeg_proc.stdin.closed:
+                try:
+                    ffmpeg_proc.stdin.close()
+                except OSError:
+                    pass
+
+            try:
+                _, stderr_data = ffmpeg_proc.communicate()
+            except ValueError:
+                stderr_data = ffmpeg_proc.stderr.read() if ffmpeg_proc.stderr else b""
+                ffmpeg_proc.wait()
+
             if ffmpeg_proc.returncode != 0:
-                print("FFmpeg error:\n", stderr_data.decode("utf-8", errors="replace"))
+                err_msg = stderr_data.decode("utf-8", errors="replace") if stderr_data else "ffmpeg exited with non-zero status"
+                print("FFmpeg error:\n", err_msg)
                 sys.exit(ffmpeg_proc.returncode)
+
             browser.close()
             print(f"Done in {time.perf_counter() - t0:.1f}s -> {out_path}")
     finally:
